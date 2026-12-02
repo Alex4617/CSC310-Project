@@ -1,0 +1,16 @@
+Label:                  SAMPLE
+Version:                2
+Block size:             512 bytes
+Total blocks:           2024
+FAT blocks:             8
+Free blocks:            2016
+Directory entries:      255
+Free directory entries: 252
+
+Name                         Size  Start
+notes.txt                     510      3
+data.bin                     1300      4
+photo.jpg                    1256      1
+
+Deleted                      Size  Start
+?raft.txt                     600      1
