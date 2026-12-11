@@ -3,10 +3,14 @@
 **
 ** CSC310 Operating Systems -- Final Project: QFS-T, Fall 2026
 **
-** Team:    Tyler Smalley   (tfsmalley)
-**          Alex Pina       ()
+** Team:    Tyler Smalley (tfsmalley)
+**          Alex Pina
 **
-** Date:    December 1, 2026
+** Date:    December 11, 2026
+**
+** Description: Formats an existing image file as QFS-T: superblock, zeroed
+**              directory, and a FAT with only entry 0 set. Data blocks are
+**              never touched.
 **
 ** Usage:   ./mkfs_qfs <image> [<label>]
 **
@@ -27,7 +31,7 @@
 ** Changes from the version 1 mkfs_qfs: the FAT size and block count come
 ** from qfst_geometry() (provided), the superblock has version 2 and
 ** fat_blocks, and step 3 writes the FAT instead of a flag byte in every
-** block. Steps 1-3 are the TODO below.
+** block. Steps 1-3 are done below.
 */
 
 #include <errno.h>
@@ -84,7 +88,7 @@ int main(int argc, char *argv[])
     }
 
     /*
-    ** TODO: format the image (spec, "Operations: Format").
+    ** format the image (spec, "Operations: Format").
     **   1. Build the superblock: fs_type, total_blocks = N,
     **      available_blocks = N - 1 (block 0 is reserved),
     **      bytes_per_block = B, 255 and 255 directory entries,
@@ -96,12 +100,17 @@ int main(int argc, char *argv[])
     **   Don't touch any data block. Close the file and check for errors.
     */
 
+    /*
+    ** Everything is built in memory first, then written in one pass:
+    ** superblock (offset 0), directory (offset 32), FAT (offset 8192).
+    ** calloc gives zeroed buffers, so "all zeros" costs nothing.
+    */
     size_t dir_bytes = (size_t)QFST_FAT_OFFSET - QFST_DIR_OFFSET;
     size_t fat_bytes = (size_t)F * B;
     uint8_t *dir = calloc(dir_bytes, 1);
     uint8_t *fat = calloc(fat_bytes, 1);
     if (dir == NULL || fat == NULL) {
-        fprintf(stderr, "Error: put of memory\n");
+        fprintf(stderr, "Error: out of memory\n");
         free(dir);
         free(fat);
         fclose(fp);
@@ -109,33 +118,35 @@ int main(int argc, char *argv[])
     }
 
     qfst_superblock sb;
-    memset(&sb, 0, sizeof(sb));
+    memset(&sb, 0, sizeof(sb));             /* reserved bytes and label pad */
     sb.fs_type = QFST_MAGIC;
     sb.total_blocks = N;
-    sb.available_blocks = N-1;
+    sb.available_blocks = N - 1;            /* block 0 is reserved */
     sb.bytes_per_block = B;
     sb.total_direntries = QFST_NUM_ENTRIES;
     sb.available_direntries = QFST_NUM_ENTRIES;
     sb.version = QFST_VERSION;
     sb.fat_blocks = F;
+    strncpy(sb.label, label, QFST_MAX_LABEL);   /* label is <= 14 chars */
 
-    strcpy(sb.label, label);
-
+    /* FAT entry 0 = 0xFFFE, stored little-endian: bytes fe ff. */
     fat[0] = QFST_FAT_RESERVED & 0xFF;
     fat[1] = (QFST_FAT_RESERVED >> 8) & 0xFF;
 
-    int ok = fseek(fp, 0, SEEK_SET) == 0 && fwrite(&sb, sizeof(sb),1, fp) == 1 &&
-            fwrite(dir, 1, dir_bytes, fp) == 0 && fseek(fp, QFST_FAT_OFFSET, SEEK_SET) == 0 &&
-            fwrite(fat, 1, fat_bytes, fp) == fat_bytes;
-
-    if (!ok) {
+    int ok = fseek(fp, 0, SEEK_SET) == 0 &&
+             fwrite(&sb, sizeof(sb), 1, fp) == 1 &&
+             fwrite(dir, 1, dir_bytes, fp) == dir_bytes &&
+             fseek(fp, QFST_FAT_OFFSET, SEEK_SET) == 0 &&
+             fwrite(fat, 1, fat_bytes, fp) == fat_bytes;
+    if (!ok)
         perror(argv[1]);
-    }
 
+    free(dir);
+    free(fat);
+    /* fclose can fail too (buffered data is flushed here). */
     if (fclose(fp) != 0) {
-        if (ok) {
+        if (ok)
             perror(argv[1]);
-        }
         return 1;
     }
     return ok ? 0 : 1;

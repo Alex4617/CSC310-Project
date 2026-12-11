@@ -1,10 +1,18 @@
 /*
 ** read_file.c -- Copy a file out of a QFS-T image
 **
-** CSC310 Operating Systems -- QFS-T starter code
+** CSC310 Operating Systems -- Final Project: QFS-T, Fall 2026
 **
-** PROVIDED, COMPLETE. This program only handles the command line;
-** the work is in qfst.c (see the TODO it calls).
+** Team:    Tyler Smalley (tfsmalley)
+**          Alex Pina
+**
+** Date:    December 11, 2026
+**
+** Description: Copies one file out of an image, following its chain
+**              through the FAT via the shared library.
+**
+** This program only handles the command line;
+** the work is in qfst.c (see the function it calls).
 **
 ** Usage:   ./read_file <image> <stored_name> <local_name>
 **
@@ -78,6 +86,8 @@ int main(int argc, char *argv[])
         perror(argv[3]);
         status = 1;
     }
+    if (status != 0)
+        remove(argv[3]);            /* don't leave a partial copy behind */
     qfst_close(&fs);
     return status;
 }

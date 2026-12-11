@@ -1,10 +1,18 @@
 /*
 ** write_file.c -- Add a file to a QFS-T image
 **
-** CSC310 Operating Systems -- QFS-T starter code
+** CSC310 Operating Systems -- Final Project: QFS-T, Fall 2026
 **
-** PROVIDED, COMPLETE. This program only handles the command line;
-** the work is in qfst.c (see the TODO it calls).
+** Team:    Tyler Smalley (tfsmalley)
+**          Alex Pina
+**
+** Date:    December 11, 2026
+**
+** Description: Copies a local file into an image (command-line wrapper
+**              around qfst_add).
+**
+** This program only handles the command line;
+** the work is in qfst.c (see the function it calls).
 **
 ** Usage:   ./write_file <image> <local_name>
 **

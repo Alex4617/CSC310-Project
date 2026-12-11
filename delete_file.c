@@ -1,10 +1,18 @@
 /*
 ** delete_file.c -- Delete a file from a QFS-T image
 **
-** CSC310 Operating Systems -- QFS-T starter code
+** CSC310 Operating Systems -- Final Project: QFS-T, Fall 2026
 **
-** PROVIDED, COMPLETE. This program only handles the command line;
-** the work is in qfst.c (see the TODO it calls).
+** Team:    Tyler Smalley (tfsmalley)
+**          Alex Pina
+**
+** Date:    December 11, 2026
+**
+** Description: Deletes a file from an image (command-line wrapper around
+**              qfst_delete): FAT entries freed, directory entry marked 0xE5.
+**
+** This program only handles the command line;
+** the work is in qfst.c (see the function it calls).
 **
 ** Usage:   ./delete_file <image> <stored_name>
 **

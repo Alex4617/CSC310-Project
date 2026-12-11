@@ -17,11 +17,9 @@
 ** about 120 KiB) and is consulted for every chain step, so keeping it in
 ** memory is both simpler and much faster than seeking to each entry.
 **
-** WHAT'S PROVIDED AND WHAT YOU WRITE: every function declared here is
-** implemented in qfst.c except five, which are marked "TODO" below and
-** in qfst.c: qfst_chain, qfst_read_data, qfst_add, qfst_delete, and
-** qfst_undelete. Until you write them they return -ENOSYS ("not
-** implemented yet").
+** Every function declared here is implemented in qfst.c. Five of them do
+** the real work: qfst_chain, qfst_read_data, qfst_add, qfst_delete, and
+** qfst_undelete.
 **
 ** Error handling: functions return 0 (or a count) on success and a
 ** NEGATIVE errno value on failure, e.g. -ENOENT for "no such file" or
@@ -185,7 +183,6 @@ int qfst_find(qfst *fs, const char *name, qfst_direntry *e);
 int qfst_read_block(qfst *fs, uint16_t b, uint8_t *buf, uint32_t len);
 int qfst_write_block(qfst *fs, uint16_t b, const uint8_t *buf, uint32_t len);
 
-/* TODO: you write this one (in qfst.c). */
 /*
 ** List the blocks of a file's chain. On success *blocks is a malloc'd
 ** array (free it) of *n block numbers, n = ceil(file_size / B). Returns
@@ -199,7 +196,6 @@ int qfst_chain(qfst *fs, const qfst_direntry *e, uint16_t **blocks,
 /* File operations (spec, "Operations")                                */
 /* ------------------------------------------------------------------ */
 
-/* TODO: you write this one (in qfst.c). */
 /*
 ** Read up to `size` bytes of a file, starting `offset` bytes in, into
 ** buf. Returns the number of bytes read (0 at or past the end of the
@@ -208,7 +204,6 @@ int qfst_chain(qfst *fs, const qfst_direntry *e, uint16_t **blocks,
 long qfst_read_data(qfst *fs, const qfst_direntry *e, uint32_t offset,
                     uint32_t size, uint8_t *buf);
 
-/* TODO: you write this one (in qfst.c). */
 /*
 ** Add a file called `name` holding `size` bytes from `data`, with the
 ** given permission bits. Returns the entry index, or -EINVAL (bad name),
@@ -217,11 +212,9 @@ long qfst_read_data(qfst *fs, const qfst_direntry *e, uint32_t offset,
 int qfst_add(qfst *fs, const char *name, const uint8_t *data,
              uint32_t size, uint8_t permissions);
 
-/* TODO: you write this one (in qfst.c). */
 /* Delete the in-use file `name`. Returns 0, -ENOENT, or -EUCLEAN. */
 int qfst_delete(qfst *fs, const char *name);
 
-/* TODO: you write this one (in qfst.c). */
 /*
 ** Undelete `name` (spec, "Undelete"). Returns the entry index, or
 ** -EEXIST (a file with that name is in use), -ENOENT (no deleted entry

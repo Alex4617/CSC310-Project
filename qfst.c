@@ -1,15 +1,15 @@
 /*
 ** qfst.c -- The QFS-T core library
 **
-** CSC310 Operating Systems -- QFS-T (QFS version 2) starter code
+** CSC310 Operating Systems -- Final Project: QFS-T, Fall 2026
 **
-** Team:    Alex Pina       ()
-**          Tyler Smalley   (tfsmalley)
+** Team:    Tyler Smalley (tfsmalley)
+**          Alex Pina
 **
-** Date:    December 9, 2026
+** Date:    December 11, 2026
 **
-** Description: Shared library for every QFS-T program is built in,
-** Part 2 (following chains, reading, deleting, and undeleting files is our work)
+** Description: The shared QFS-T library: geometry, open/sync/close, chain
+**              following, reading, adding, deleting, and undeleting files.
 **
 ** See qfst.h for what each function does. The comments here explain how.
 **
@@ -17,9 +17,10 @@
 ** image, loading and writing back the FAT, reading and writing directory
 ** entries and blocks, and finding a file by name.
 **
-** PART 2 (yours): the five functions at the end of this file, marked
-** TODO. Each comment says what the function must do and which spec
-** section defines it.
+** PART 2 (our work): the five functions at the end of this file --
+** qfst_chain, qfst_read_data, qfst_add, qfst_delete, and qfst_undelete.
+** Each comment says what the function does and which spec section
+** defines it.
 ** Section names in comments ("spec, Undelete") refer to the QFS-T
 ** specification.
 */
@@ -115,7 +116,7 @@ const char *qfst_strerror(int rc)
     case -EUCLEAN:
         return "the image is damaged (run check_qfs)";
     case -ENOSYS:
-        return "not implemented yet (a TODO in qfst.c)";
+        return "not implemented";
     default:
         return strerror(-rc);
     }
@@ -293,12 +294,12 @@ int qfst_write_block(qfst *fs, uint16_t b, const uint8_t *buf, uint32_t len)
 }
 
 /* ================================================================== */
-/* PART 2: YOUR WORK                                                   */
+/* PART 2: CHAIN, READ, ADD, DELETE, UNDELETE                                                   */
 /* ================================================================== */
 /*
-** Write these five functions. read_file, write_file, delete_file, and
-** undelete_file already call them, so each program starts working as soon
-** as the function it needs is done. Useful pieces from Part 1:
+** These five functions are what read_file, write_file, delete_file, and
+** undelete_file call; the programs are only argument handling. Pieces
+** of Part 1 they use:
 **   fs->fat[b]                 the FAT entry of block b (in memory)
 **   fs->sb                     the superblock (in memory)
 **   fs->dirty = 1              "the FAT or superblock changed": qfst_sync
@@ -311,7 +312,7 @@ int qfst_write_block(qfst *fs, uint16_t b, const uint8_t *buf, uint32_t len)
 */
 
 /*
-** TODO: qfst_chain (spec "Storing a File"; used by read_file and
+** qfst_chain (spec "Storing a File"; used by read_file and
 ** delete_file, and the model for check_qfs).
 ** Starting at e->starting_block, follow the FAT for exactly
 ** n = ceil(file_size / B) blocks and store their numbers in a malloc'd
@@ -383,7 +384,7 @@ damaged:
 }
 
 /*
-** TODO: qfst_read_data (used by read_file, and by a FUSE read).
+** qfst_read_data (used by read_file, and by a FUSE read).
 ** Copy up to `size` bytes of the file, starting `offset` bytes in, into
 ** buf; return how many were copied (0 at or past the end of the file).
 ** Byte pos of the file is byte pos % B of block chain[pos / B]. Never
@@ -438,18 +439,15 @@ long qfst_read_data(qfst *fs, const qfst_direntry *e, uint32_t offset,
 }
 
 /*
-** TODO: qfst_add (spec "Operations: Add a file"; used by write_file).
-** 1. Check everything first, changing nothing: the name is valid
-**    (-EINVAL), not already in use (-EEXIST); there is a never-used
-**    entry, or else a deleted one (-ENOSPC); and there are n free
-**    blocks, lowest-numbered first, starting at block 1 (-ENOSPC).
-** 2. Write in this order, so a crash can only leave lost blocks:
-**    the data into the blocks (only the file's bytes in the last one),
-**    then the chain in fs->fat with 0xFFFF at the end, update
-**    available_blocks, set fs->dirty and qfst_sync(fs);
-**    then the directory entry (permissions as given, owner and group 0,
-**    starting block 0xFFFF for an empty file), then available_direntries.
-** 3. Return the entry's index.
+** qfst_add (spec "Operations: Add a file"; used by write_file).
+**
+** Phase 1 checks everything and changes nothing: a valid, unused name; a
+** free directory entry (never-used preferred over deleted); and n free
+** blocks, lowest-numbered first. Phase 2 writes in a crash-safe order:
+**   data blocks -> FAT + available_blocks (qfst_sync) -> directory entry
+**   -> available_direntries.
+** If the program dies part-way, the worst outcome is "lost" blocks (in
+** use, in no file); a directory entry never points at free blocks.
 */
 int qfst_add(qfst *fs, const char *name, const uint8_t *data,
              uint32_t size, uint8_t permissions)
@@ -457,47 +455,48 @@ int qfst_add(qfst *fs, const char *name, const uint8_t *data,
     uint32_t B = fs->sb.bytes_per_block;
     uint32_t N = fs->sb.total_blocks;
 
-    if (!qfst_name_valid(name)) {
+    if (!qfst_name_valid(name))
         return -EINVAL;
-    }
 
+    /* Scan all 255 entries: reject a duplicate, remember the two slots. */
     int unused = -1, deleted = -1;
     for (int i = 0; i < QFST_NUM_ENTRIES; i++) {
         qfst_direntry e;
         int rc = qfst_read_entry(fs, i, &e);
-        if (rc < 0) {
+        if (rc < 0)
             return rc;
-        }
         unsigned char first = (unsigned char)e.filename[0];
         if (first == QFST_ENTRY_UNUSED) {
-            if (unused < 0) {
-                unused = 1;
-            }
+            if (unused < 0)
+                unused = i;
         } else if (first == QFST_ENTRY_DELETED) {
-            if (deleted < 0) {
+            if (deleted < 0)
                 deleted = i;
-            }
         } else if (strncmp(e.filename, name, sizeof(e.filename)) == 0) {
             return -EEXIST;
         }
     }
-
     int slot = (unused >= 0) ? unused : deleted;
-    if (slot < 0) {
-        return -ENOSCP;
-    }
+    if (slot < 0)
+        return -ENOSPC;                 /* directory is full */
 
+    /* Find the n lowest-numbered free blocks (block 0 is never free). */
+    uint32_t n = qfst_blocks_needed(fs, size);
+    if (n > fs->sb.available_blocks)
+        return -ENOSPC;
+    uint16_t *blocks = malloc((n > 0 ? n : 1) * sizeof(uint16_t));
+    if (blocks == NULL)
+        return -ENOMEM;
     uint32_t found = 0;
-    for (uint32_t b = 1; b < N && found < n; b++) {
-        if (fs -> fat[b] == QFST_FAT_FREE) {
+    for (uint32_t b = 1; b < N && found < n; b++)
+        if (fs->fat[b] == QFST_FAT_FREE)
             blocks[found++] = (uint16_t)b;
-        }
-    }
     if (found < n) {
         free(blocks);
         return -ENOSPC;
     }
 
+    /* Step 1: the data. Only the file's own bytes go in the last block. */
     for (uint32_t i = 0; i < n; i++) {
         uint32_t len = (i < n - 1) ? B : size - i * B;
         int rc = qfst_write_block(fs, blocks[i], data + (size_t)i * B, len);
@@ -507,17 +506,18 @@ int qfst_add(qfst *fs, const char *name, const uint8_t *data,
         }
     }
 
-    for (uint32_t i = 0; i < n - 1; i++) {
-        fs -> fat[blocks[i]] = (i < n - 1) ? blocks[i + 1] : QFST_FAT_END;
-        fs -> sb.available_blocks -= (uint16_t)n;
-        fs -> dirty = 1;
-        int rc = qfst_sync(fs);
-        if (rc < 0) {
-            free(blocks);
-            return rc;
-        }
+    /* Step 2: link the chain in the FAT, then write FAT + superblock. */
+    for (uint32_t i = 0; i < n; i++)
+        fs->fat[blocks[i]] = (i < n - 1) ? blocks[i + 1] : QFST_FAT_END;
+    fs->sb.available_blocks -= (uint16_t)n;
+    fs->dirty = 1;
+    int rc = qfst_sync(fs);
+    if (rc < 0) {
+        free(blocks);
+        return rc;
     }
 
+    /* Step 3: the directory entry (zeroed first, so unused bytes are 0). */
     qfst_direntry e;
     memset(&e, 0, sizeof(e));
     memcpy(e.filename, name, strlen(name));
@@ -527,52 +527,114 @@ int qfst_add(qfst *fs, const char *name, const uint8_t *data,
     e.starting_block = (n > 0) ? blocks[0] : QFST_NO_BLOCK;
     e.file_size = size;
     free(blocks);
-
     rc = qfst_write_entry(fs, slot, &e);
-    if (rc < 0) {
+    if (rc < 0)
         return rc;
-    }
 
-    fs -> sb.available_direntries--;
-    fs -> dirty = 1;
-
+    /* Step 4: the directory count (written by the next sync or close). */
+    fs->sb.available_direntries--;
+    fs->dirty = 1;
     return slot;
 }
 
 /*
-** TODO: qfst_delete (spec "Operations: Delete a file"; used by
-** delete_file).
-** Find the in-use file (-ENOENT if none) and get its chain (return the
-** error if it's damaged, changing nothing). Write 0xE5 over the FIRST
-** BYTE ONLY of its entry and write the entry FIRST; then set each block's
-** FAT entry to 0x0000, add n to available_blocks and 1 to
-** available_direntries, and set fs->dirty. Data blocks are not touched.
+** qfst_delete (spec "Operations: Delete a file"; used by delete_file).
+** The chain is fetched first: if it is damaged we return -EUCLEAN having
+** changed nothing. The directory entry is written first (only its first
+** byte changes, to 0xE5) and the FAT second, so a crash in between leaves
+** lost blocks rather than a live file whose blocks are free.
 */
 int qfst_delete(qfst *fs, const char *name)
 {
-    (void)fs;
-    (void)name;
-    return -ENOSYS;
+    qfst_direntry e;
+    int idx = qfst_find(fs, name, &e);
+    if (idx < 0)
+        return idx;                     /* -ENOENT or a read error */
+
+    uint16_t *chain;
+    uint32_t n;
+    int rc = qfst_chain(fs, &e, &chain, &n);
+    if (rc < 0)
+        return rc;                      /* damaged: delete nothing */
+
+    e.filename[0] = (char)QFST_ENTRY_DELETED;   /* rest of entry is kept */
+    rc = qfst_write_entry(fs, idx, &e);
+    if (rc < 0) {
+        free(chain);
+        return rc;
+    }
+
+    for (uint32_t i = 0; i < n; i++)
+        fs->fat[chain[i]] = QFST_FAT_FREE;
+    free(chain);
+    fs->sb.available_blocks += (uint16_t)n;
+    fs->sb.available_direntries++;
+    fs->dirty = 1;                      /* qfst_close writes FAT + counts */
+    return 0;
 }
 
 /*
-** TODO: qfst_undelete (spec "Undelete"; used by undelete_file).
-** 1. -EINVAL if the name isn't valid; -EEXIST if it's in use.
-** 2. In table order, look at deleted entries (first byte 0xE5) whose
-**    name is the same length as `name` and matches it after the first
-**    character.
-** 3. One can be undeleted if its file is empty, or if blocks s .. s+n-1
-**    (s = starting block, n = ceil(size / B)) are all >= 1, below
-**    total_blocks, and free in the FAT.
-** 4. For the first that can: link s -> s+1 -> ... -> 0xFFFF in the FAT,
-**    update available_blocks, set fs->dirty and qfst_sync(fs); then
-**    restore the first character and write the entry; then update
-**    available_direntries. Return the entry's index.
-** 5. Otherwise return -EBUSY if some entry matched, else -ENOENT.
+** qfst_undelete (spec "Undelete"; used by undelete_file).
+** Deleting wiped the file's FAT entries, so undelete ASSUMES the blocks
+** were contiguous: s, s+1, ..., s+n-1. It cannot verify that, so for a
+** file that was fragmented it can succeed and return the wrong data.
 */
 int qfst_undelete(qfst *fs, const char *name)
 {
-    (void)fs;
-    (void)name;
-    return -ENOSYS;
+    if (!qfst_name_valid(name))
+        return -EINVAL;
+
+    qfst_direntry e;
+    if (qfst_find(fs, name, &e) >= 0)
+        return -EEXIST;                 /* an in-use file has this name */
+
+    size_t len = strlen(name);
+    uint32_t N = fs->sb.total_blocks;
+    int matched = 0;
+
+    for (int i = 0; i < QFST_NUM_ENTRIES; i++) {
+        int rc = qfst_read_entry(fs, i, &e);
+        if (rc < 0)
+            return rc;
+        if ((unsigned char)e.filename[0] != QFST_ENTRY_DELETED)
+            continue;
+        /* Same length, and equal after the (overwritten) first char. */
+        if (strnlen(e.filename, sizeof(e.filename)) != len ||
+            strncmp(e.filename + 1, name + 1, sizeof(e.filename) - 1) != 0)
+            continue;
+        matched = 1;
+
+        /* Can its n blocks, s .. s+n-1, be reclaimed? */
+        uint32_t s = e.starting_block;
+        uint32_t n = qfst_blocks_needed(fs, e.file_size);
+        int ok = 1;
+        if (n > 0) {
+            if (s < 1 || s + n > N)
+                ok = 0;
+            for (uint32_t b = s; ok && b < s + n; b++)
+                if (fs->fat[b] != QFST_FAT_FREE)
+                    ok = 0;
+        }
+        if (!ok)
+            continue;                   /* try the next matching entry */
+
+        /* FAT first (qfst_sync), then the entry, then the count. */
+        for (uint32_t k = 0; k < n; k++)
+            fs->fat[s + k] = (k < n - 1) ? (uint16_t)(s + k + 1)
+                                         : QFST_FAT_END;
+        fs->sb.available_blocks -= (uint16_t)n;
+        fs->dirty = 1;
+        rc = qfst_sync(fs);
+        if (rc < 0)
+            return rc;
+
+        e.filename[0] = name[0];
+        rc = qfst_write_entry(fs, i, &e);
+        if (rc < 0)
+            return rc;
+        fs->sb.available_direntries--;
+        fs->dirty = 1;
+        return i;
+    }
+    return matched ? -EBUSY : -ENOENT;
 }
